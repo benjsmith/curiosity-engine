@@ -122,23 +122,76 @@ def wiki_pages_in(wiki_dir: Path):
     ]
 
 
-def crossref_sparsity(text: str, all_titles: set, own_stem: str) -> float:
+_WORD_RE = re.compile(r"\w+")
+
+
+class MentionIndex:
+    """Finds which page titles a text mentions without testing every title.
+
+    A title matches only where each of its words is a whole word of the
+    text (word boundary at both ends, hyphens read as spaces). So a title
+    can be skipped unless one of its words appears among the text's words.
+    Each title is filed under its rarest word, which keeps a title like
+    "calendar-invite-elize-chandler-0ad3" out of every page that merely
+    says "calendar". The exact regex still decides every candidate, so
+    the result equals testing all titles, in time that follows the text
+    length rather than the number of titles.
+    """
+
+    def __init__(self, titles) -> None:
+        phrases = {t: t.replace("-", " ") for t in titles if len(t) >= 4}
+        words = {t: set(_WORD_RE.findall(p)) for t, p in phrases.items()}
+        frequency: dict = {}
+        for ws in words.values():
+            for w in ws:
+                frequency[w] = frequency.get(w, 0) + 1
+        self._phrase = phrases
+        self._by_word: dict = {}
+        # Titles with no word character have no word to file under; they
+        # are tested against every text, as before.
+        self._wordless: list = []
+        for t, ws in words.items():
+            if not ws:
+                self._wordless.append(t)
+                continue
+            key = min(ws, key=lambda w: (frequency[w], -len(w), w))
+            self._by_word.setdefault(key, []).append(t)
+        self._patterns: dict = {}
+        self.checked = 0  # regex tests run; tests assert it stays small
+
+    def _matches(self, title: str, text_lower: str) -> bool:
+        pattern = self._patterns.get(title)
+        if pattern is None:
+            pattern = re.compile(r"\b" + re.escape(self._phrase[title]) + r"\b")
+            self._patterns[title] = pattern
+        self.checked += 1
+        return pattern.search(text_lower) is not None
+
+    def mentioned(self, text_lower: str, own_stem: str) -> set:
+        found: set = set()
+        candidates = list(self._wordless)
+        for word in set(_WORD_RE.findall(text_lower)):
+            candidates.extend(self._by_word.get(word, ()))
+        for t in candidates:
+            if t != own_stem and self._matches(t, text_lower):
+                found.add(t)
+        return found
+
+
+def crossref_sparsity(text: str, all_titles: set, own_stem: str,
+                      index: "MentionIndex | None" = None) -> float:
     """Fraction of linkable entity/concept mentions that aren't [[linked]].
 
     Self-references excluded. Uses word-boundary matching on hyphen-expanded
     stems to avoid false positives (e.g. stem "data" matching "metadata").
-    Pages with zero mentions return 0.
+    Pages with zero mentions return 0. The index is built once per scoring
+    pass by compute_all; a lone call builds its own.
     """
     if not all_titles:
         return 0.0
     text_lower = text.lower()
-    mentioned = set()
-    for t in all_titles:
-        if t == own_stem or len(t) < 4:
-            continue
-        pattern = r"\b" + re.escape(t.replace("-", " ")) + r"\b"
-        if re.search(pattern, text_lower):
-            mentioned.add(t)
+    mentioned = (index or MentionIndex(all_titles)).mentioned(
+        text_lower, own_stem)
     if not mentioned:
         return 0.0
     linked = {t for t in mentioned
@@ -251,16 +304,32 @@ def _inbound_from_graph(wiki_dir: Path, titles: set):
         return None
 
 
+# Every [[target]] or [[target|label]] in a text. The lookahead lets
+# matches overlap, so "[[[[a]]" still yields "a", as a substring test would.
+_LINK_TARGET_RE = re.compile(r"(?=\[\[([^\[\]|]*)(?:\||\]\]))")
+_LINK_CHARS = frozenset("[]|")
+
+
 def _inbound_from_scan(pages_text: dict, titles: set) -> dict:
-    """O(n^2) fallback: substring-scan every page for [[stem]] references."""
+    """Fallback when the graph is unavailable: count distinct linking pages.
+
+    One pass over each page's links, so the cost follows the amount of
+    text. The earlier version tested every title against every page, which
+    on 27,000 pages is hundreds of millions of substring searches. A title
+    holding "[", "]" or "|" cannot come out of the link pattern, so those
+    few are still tested by substring.
+    """
     inbound = {t: 0 for t in titles}
+    odd = [t for t in titles if _LINK_CHARS & set(t)]
     for page, text in pages_text.items():
         own = page.stem.lower()
         text_lower = text.lower()
-        for t in titles:
-            if t == own:
-                continue
+        linked = set(_LINK_TARGET_RE.findall(text_lower))
+        for t in odd:
             if f"[[{t}]]" in text_lower or f"[[{t}|" in text_lower:
+                linked.add(t)
+        for t in linked:
+            if t != own and t in inbound:
                 inbound[t] += 1
     return inbound
 
@@ -295,6 +364,7 @@ def compute_all(wiki_dir: Path) -> list:
     if inbound is None:
         inbound = _inbound_from_scan(pages_text, titles)
 
+    mention_index = MentionIndex(titles)
     titles_h = _titles_hash(titles)
     vault_n = _vault_rowcount(vault_db_path)
     cached_pages = _load_cache(wiki_dir, titles_h, vault_n)
@@ -314,7 +384,8 @@ def compute_all(wiki_dir: Path) -> list:
             scores = prior["scores"]
         else:
             scores = {
-                "crossref_sparsity": crossref_sparsity(text, titles, own),
+                "crossref_sparsity": crossref_sparsity(
+                    text, titles, own, mention_index),
                 "orphan_rate": orphan_rate(own, inbound),
                 "unsourced_density": unsourced_density(text),
                 "vault_coverage_gap": vault_coverage_gap(own, text, vault_db_path),
