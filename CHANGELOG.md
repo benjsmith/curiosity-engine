@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-14 — v1.11.1 — Lint scoring on large wikis
+
+**Migration:** none. **Breaking:** none. Scores, the score cache, and every JSON output are unchanged.
+
+### Fixed
+
+- **`epoch_summary.py`, `lint_scores.py` and `planner.py pick-mode` finish on a large wiki** — on a 26,871-page wiki (a mail and calendar corpus) the first scoring pass did not finish in several minutes, so a CURATE wave could not start: `epoch_summary.py` ran past its time limit and `planner.py pick-mode`, which scores the wiki again when it is not given a summary, timed out. Two steps tested every page title against every page: `crossref_sparsity` searched each page for each title with a fresh regular expression, and the inbound-link count (used when the graph is unavailable) looked for `[[title]]` in each page for each title. Measured on pages sampled from that wiki, 2,000 pages took 179 s; 27,000 would take hours. Both steps now cost time in proportion to the page text. A title is only tested against a page that contains one of its words, and inbound links are read from each page's own `[[...]]` links in one pass. The tests are the same regular expression and the same link rule as before, so the scores are identical. On the full 26,681-page wiki the first pass takes 5.4 s without a score cache, and `epoch_summary.py` 5.9 s. A wiki with a graph file still reads inbound links from the graph.
+
 ## 2026-11-21 — v1.11.0 — Serve a wiki, import a bundle
 
 **Migration:** none. **Breaking:** none. A wiki with no `.curator/graph-id` still exports as before. **Compatibility:** works with curiosity-merge v0.9.0, released alongside.
