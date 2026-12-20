@@ -53,15 +53,20 @@ export function projectCamera(
   const positions = new Map<string, LayoutPoint>();
   const boundaryIds = new Set<string>();
   const fullGraph = aggregateIds.size === 0 && !scene.nodes.some((node) => node.shell);
+  const safeScale = Number.isFinite(camera.scale) && camera.scale > 0 ? camera.scale : 1;
+  const safeX = Number.isFinite(camera.x) ? camera.x : 0;
+  const safeY = Number.isFinite(camera.y) ? camera.y : 0;
+  const safeNodeScale = Number.isFinite(nodeScale) && nodeScale > 0 ? nodeScale : 1;
 
   for (const [id, point] of layout.positions) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.r)) continue;
     const node = nodeById.get(id);
     const inBoundary = fixedBoundary && (aggregateIds.has(id) || Boolean(node?.shell));
     if (inBoundary) boundaryIds.add(id);
-    const cameraScale = inBoundary ? 1 : camera.scale;
-    const radiusScale = node ? nodeScale : 1;
-    let x = point.x * cameraScale + (inBoundary ? 0 : camera.x);
-    let y = point.y * cameraScale + (inBoundary ? 0 : camera.y);
+    const cameraScale = inBoundary ? 1 : safeScale;
+    const radiusScale = node ? safeNodeScale : 1;
+    let x = point.x * cameraScale + (inBoundary ? 0 : safeX);
+    let y = point.y * cameraScale + (inBoundary ? 0 : safeY);
     let r = point.r * cameraScale * radiusScale;
 
     // A resident whole graph stays in Classic coordinates forever.

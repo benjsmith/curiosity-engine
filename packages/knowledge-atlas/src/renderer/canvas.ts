@@ -11,7 +11,16 @@ import { typeColour } from "./theme.ts";
 import { coreRadiusAt, rimRadiusAt } from "../core/geometry.ts";
 import type { DiscoveryClass, LayoutPoint } from "../core/types.ts";
 import type { Frame, SceneRenderer } from "./types.ts";
-import { autoEdgeBudget, classifyEdgeDraw, type EdgeMode } from "./edges.ts";
+import { autoEdgeBudget, type EdgeMode } from "./edges.ts";
+import { strokeEdges } from "./edges-paint.ts";
+import { paintNodes } from "./nodes-paint.ts";
+import {
+  canvasBackingStore,
+  finitePoint,
+  isUsableViewport,
+} from "./host.ts";
+
+export { edgeStroke } from "./edges.ts";
 
 const CLASS_ORDER: DiscoveryClass[] = ["direct", "adjacent", "bridge", "contrast", "surprise", "unexplored"];
 const CLASS_LABEL: Record<DiscoveryClass, string> = {
@@ -24,19 +33,6 @@ const CLASS_LABEL: Record<DiscoveryClass, string> = {
 };
 
 type PlacedLabel = { x: number; y: number; w: number; h: number };
-
-/** Stroke for one edge. A payload colour paints the resting stroke.
- *  Highlight stays the accent so selection still reads. No colour
- *  keeps the theme line. */
-export function edgeStroke(
-  edge: { color?: string },
-  highlighted: boolean,
-  line: string,
-  accent: string,
-): string {
-  if (highlighted) return accent;
-  return edge.color || line;
-}
 
 /** Boundary polyline sampling — square shapes pack their curvature
  * into the corners, so go dense (iteration-13: 72 read as jagged). */
@@ -98,17 +94,23 @@ export class CanvasRenderer implements SceneRenderer {
   }
 
   render(frame: Frame): void {
-    const ctx = this.ctx;
     const canvas = this.canvas;
-    if (!ctx || !canvas) return;
+    if (!canvas) return;
     const { width, height } = frame.viewport;
-    const dpr = frame.dpr;
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
+    if (!isUsableViewport({ width, height })) return;
+    const backing = canvasBackingStore(width, height, frame.dpr);
+    if (canvas.width !== backing.bufW || canvas.height !== backing.bufH) {
+      canvas.width = backing.bufW;
+      canvas.height = backing.bufH;
+      // Resizing the bitmap resets the drawing buffer; reacquire the context.
+      this.ctx = canvas.getContext("2d");
+    } else if (!this.ctx) {
+      this.ctx = canvas.getContext("2d");
     }
+    const ctx = this.ctx;
+    if (!ctx) return;
     const T = frame.theme.tokens;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(backing.scaleX, 0, 0, backing.scaleY, 0, 0);
     ctx.fillStyle = T.bg;
     ctx.fillRect(0, 0, width, height);
 
@@ -120,11 +122,11 @@ export class CanvasRenderer implements SceneRenderer {
     const positions = new Map<string, LayoutPoint>();
     for (const n of frame.scene.nodes) {
       const p = this.pos(frame, n.id);
-      if (p) positions.set(n.id, p);
+      if (p && finitePoint(p)) positions.set(n.id, p);
     }
     for (const a of frame.scene.aggregates) {
       const p = this.pos(frame, a.id);
-      if (p) positions.set(a.id, p);
+      if (p && finitePoint(p)) positions.set(a.id, p);
     }
 
     // ── hybrid core boundary (lens zone hint, iteration-13) ─────────
@@ -245,29 +247,7 @@ export class CanvasRenderer implements SceneRenderer {
     const edgeCount = frame.scene.edges.length;
     const edgeBudget = autoEdgeBudget(edgeCount);
     if ((frame.camera.scale || 1) >= edgeMinScale) {
-      for (const e of frame.scene.edges) {
-        const kind = classifyEdgeDraw(e, edgeMode, {
-          hoverId: frame.hoverId,
-          selection: frame.selection,
-          edgeCount,
-          budget: edgeBudget,
-        });
-        if (kind === "skip") continue;
-        const s = positions.get(e.source);
-        const t = positions.get(e.target);
-        if (!s || !t) continue;
-        const highlighted = kind === "highlight";
-        ctx.strokeStyle = edgeStroke(e, highlighted, T.line, T.accent);
-        ctx.globalAlpha = (highlighted ? 0.9 : 0.35) * (e.confidence ?? 1);
-        ctx.lineWidth = highlighted ? 1.4 : 1;
-        ctx.setLineDash(e.type === "depicts" ? [3, 3] : e.type === "co-cited" ? [1.5, 3] : []);
-        ctx.beginPath();
-        ctx.moveTo(s.x, s.y);
-        ctx.lineTo(t.x, t.y);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
+      strokeEdges(ctx, frame, positions, edgeMode, edgeCount, edgeBudget, T.line, T.accent);
     }
 
     // ── aggregates ──────────────────────────────────────────────────
@@ -305,62 +285,9 @@ export class CanvasRenderer implements SceneRenderer {
     }
 
     // ── nodes ───────────────────────────────────────────────────────
-    for (const n of frame.scene.nodes) {
-      const p = positions.get(n.id);
-      if (!p || p.r <= 0) continue;
-      const colour = typeColour(n.item.type, frame.theme);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      if (n.shell || frame.layout.boundaryIds?.has(n.id)) {
-        // Beyond the boundary (iteration-9): outlines with a faded
-        // centre, keyed to the same palette as the solid core nodes.
-        ctx.fillStyle = colour;
-        ctx.globalAlpha = 0.18;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.strokeStyle = colour;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-      } else {
-        // Core nodes: solid fills, exactly the classic viewer's shading.
-        ctx.fillStyle = colour;
-        ctx.fill();
-        if (n.item.type === "unclassified") {
-          ctx.strokeStyle = "#000";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-      }
-      const isFocus = n.role === "focus";
-      const isSelected = frame.selection.has(n.id);
-      const isPinned = frame.pinned.has(n.id);
-      const isHover = frame.hoverId === n.id;
-      if (isFocus || isSelected || isHover) {
-        ctx.strokeStyle = T.accent;
-        ctx.lineWidth = isFocus ? 2.5 : 1.8;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r + 3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (isPinned) {
-        ctx.strokeStyle = T.text;
-        ctx.setLineDash([2, 2]);
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r + 6, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      if (n.role === "bridge") {
-        ctx.strokeStyle = typeColour(n.item.type, frame.theme);
-        ctx.setLineDash([3, 2]);
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r + 4, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
+    // Overview scales can shrink Classic radii below one CSS pixel.
+    // Paint a minimum radius and flush marks in short batches.
+    paintNodes(ctx, frame, positions, T);
 
     // ── labels (greedy AABB in score order) ─────────────────────────
     const placed: PlacedLabel[] = [];

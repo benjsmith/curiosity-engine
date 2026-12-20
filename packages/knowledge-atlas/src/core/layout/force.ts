@@ -13,6 +13,7 @@ import {
   forceManyBody,
   forceSimulation,
 } from "d3-force";
+import { resolvableLinks } from "./links.ts";
 import { aggregateRadius, collideForceRadius, meanDisplacement, nodeRadius, type LayoutAdapter, type LayoutContext } from "./types.ts";
 import { DEFAULT_PHYSICS, type LayoutPoint, type LayoutResult, type SceneData } from "../types.ts";
 
@@ -41,12 +42,14 @@ export const forceLayout: LayoutAdapter = {
     const links = [
       ...scene.edges.map((e) => ({ source: e.source, target: e.target })),
       ...scene.bundles.map((b) => ({ source: b.source, target: b.target })),
-    ].filter((l) => simNodes.some((n) => n.id === l.source) && simNodes.some((n) => n.id === l.target));
+    ];
+    const nodeIds = new Set(simNodes.map((n) => n.id));
+    const keptLinks = resolvableLinks(nodeIds, links);
 
     const sim = forceSimulation(simNodes as never[])
       .force(
         "link",
-        forceLink(links as never[])
+        forceLink(keptLinks as never[])
           .id((d) => (d as unknown as SimNode).id)
           .distance(physics.link)
           .strength(0.55),

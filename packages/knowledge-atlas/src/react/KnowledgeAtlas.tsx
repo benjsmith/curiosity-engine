@@ -10,6 +10,7 @@ import { AtlasEngine } from "../core/engine.ts";
 import { CanvasRenderer } from "../renderer/canvas.ts";
 import { AtlasMinimap } from "../renderer/minimap.ts";
 import { resolveTheme } from "../renderer/theme.ts";
+import { isUsableViewport, readHostViewport } from "../renderer/host.ts";
 import { coreRadius, isFullGraphScene, populatedShellBands } from "../core/layout/hybrid.ts";
 import { viewScaleToFit } from "../core/scene/shells.ts";
 import { clampCameraScale, projectCamera, responsiveNodeScale, wheelZoomFactor } from "../interaction/camera.ts";
@@ -117,7 +118,7 @@ export const KnowledgeAtlas = forwardRef<AtlasController, KnowledgeAtlasProps>(
       let hoverBands = 1;
       const hoverShell = new Map<string, number>();
       const camera: Camera = { x: 0, y: 0, scale: 1 };
-      let viewport = { width: host.clientWidth || 800, height: host.clientHeight || 600 };
+      let viewport = readHostViewport(host);
       const layoutKind = props.config?.layout ?? "focus";
       const isHybrid = layoutKind === "hybrid" || layoutKind === "adaptive-hybrid";
       const boundaryShape = props.config?.boundaryShape;
@@ -175,6 +176,8 @@ export const KnowledgeAtlas = forwardRef<AtlasController, KnowledgeAtlasProps>(
       const draw = (progress: number) => {
         const snap = engine.snapshot();
         if (!snap.scene || !snap.layout) return;
+        viewport = readHostViewport(host, viewport);
+        if (!isUsableViewport(viewport)) return;
         const bands = Math.max(1, populatedShellBands(snap.scene));
         const rCore = coreRadius(viewport, bands);
         const full = isFullGraphScene(snap.scene);
@@ -645,10 +648,11 @@ export const KnowledgeAtlas = forwardRef<AtlasController, KnowledgeAtlasProps>(
       canvas.addEventListener("keydown", onKeyDown);
       canvas.tabIndex = 0;
 
-      const ro = new ResizeObserver(() => {
-        viewport = { width: host.clientWidth, height: host.clientHeight };
+      const syncViewport = () => {
+        if (host.clientWidth <= 0 || host.clientHeight <= 0) return;
+        viewport = readHostViewport(host, viewport);
         const n = props.config?.corpusSize ?? 0;
-        if (!userZoomed && n > 0 && viewport.width > 0 && viewport.height > 0) {
+        if (!userZoomed && n > 0) {
           const fitted = viewScaleToFit(n, viewport, props.config?.maxVisibleNodes);
           if (fitted > 0) camera.scale = fitted;
         }
@@ -656,8 +660,12 @@ export const KnowledgeAtlas = forwardRef<AtlasController, KnowledgeAtlasProps>(
         traversal.setViewport(viewport);
         engine.setViewScale(camera.scale);
         draw(1);
+      };
+      const ro = new ResizeObserver(() => {
+        syncViewport();
       });
       ro.observe(host);
+      window.addEventListener("resize", syncViewport);
 
       engine.resize(viewport.width, viewport.height);
       engine.start(props.initialFocus);
@@ -671,6 +679,7 @@ export const KnowledgeAtlas = forwardRef<AtlasController, KnowledgeAtlasProps>(
         traversal.cancel();
         redrawRef.current = null;
         ro.disconnect();
+        window.removeEventListener("resize", syncViewport);
         canvas.removeEventListener("pointerdown", onPointerDown);
         canvas.removeEventListener("pointermove", onPointerMove);
         canvas.removeEventListener("pointerup", onPointerUp);
