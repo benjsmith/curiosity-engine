@@ -139,7 +139,10 @@ test("keyboard: arrows + Enter navigate, Backspace goes back", async ({ page }) 
   await page.goto("/");
   await ready(page);
   const t0 = await focusTitle(page);
-  await page.getByTestId("atlas-canvas").click({ position: { x: 10, y: 10 } }); // focus canvas, no node
+  const canvas = page.getByTestId("atlas-canvas");
+  // Empty-canvas clicks clear focus, which leaves keyboard arrows with
+  // no anchor. Focus the canvas element itself so Arrow/Enter can run.
+  await canvas.focus();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   await ready(page);
@@ -208,7 +211,7 @@ test("phone viewport scales the core to a legible density (~50)", async ({ page 
   await page.screenshot({ path: `${SHOTS}/09-phone-density.png` });
 });
 
-test("geometric zoom-out admits 4k points and drops overview edges", async ({ page }) => {
+test("geometric zoom-out admits 4k points and keeps resident edges", async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto("/");
   await ready(page);
@@ -221,7 +224,8 @@ test("geometric zoom-out admits 4k points and drops overview edges", async ({ pa
   await expect
     .poll(async () => Number(await page.getByTestId("hud-nodes").textContent()), { timeout: 30_000 })
     .toBe(4_000);
-  await expect(page.getByTestId("hud-edges")).toHaveText("0");
+  // A resident whole wiki keeps its edges; drawing policy sparsifies strokes.
+  expect(Number(await page.getByTestId("hud-edges").textContent())).toBeGreaterThan(0);
   await page.screenshot({ path: `${SHOTS}/10-zoomout-4k.png` });
 });
 
