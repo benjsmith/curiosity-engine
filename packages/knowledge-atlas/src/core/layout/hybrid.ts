@@ -31,6 +31,7 @@ import {
   forceY,
 } from "d3-force";
 import { coreRadius, coreRadiusAt, rimRadiusAt, type Viewport } from "../geometry.ts";
+import { resolvableLinks } from "./links.ts";
 import {
   aggregateRadius,
   COLLIDE_RADIUS_SCALE_LARGE,
@@ -255,9 +256,11 @@ function fullGraphLayout(scene: SceneData, ctx: LayoutContext): LayoutResult {
     physics = LARGE_WIKI_PHYSICS;
   }
 
-  const links = scene.edges
-    .map((e) => ({ source: e.source, target: e.target }))
-    .filter((l) => scene.nodes.some((n) => n.id === l.source) && scene.nodes.some((n) => n.id === l.target));
+  const nodeIds = new Set(scene.nodes.map((n) => n.id));
+  const links = resolvableLinks(
+    nodeIds,
+    scene.edges.map((e) => ({ source: e.source, target: e.target })),
+  );
   // Classic parity is intentionally literal here: D3's deterministic
   // phyllotaxis seed, input order, force constants, and 350 ticks. Do
   // not viewport-fit or id-hash-seed this result. Atlas is a projection

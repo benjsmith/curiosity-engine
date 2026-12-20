@@ -10,6 +10,19 @@ export type EdgeMode = "auto" | "on" | "off";
 
 export type EdgeDrawKind = "highlight" | "normal" | "skip";
 
+/** Stroke for one edge. A payload colour paints the resting stroke.
+ *  Highlight stays the accent so selection still reads. No colour
+ *  keeps the theme line. */
+export function edgeStroke(
+  edge: { color?: string },
+  highlighted: boolean,
+  line: string,
+  accent: string,
+): string {
+  if (highlighted) return accent;
+  return edge.color || line;
+}
+
 /** Stable 32-bit hash so auto sampling does not flicker across frames. */
 export function edgeSampleKey(source: string, target: string): number {
   const a = source < target ? source : target;

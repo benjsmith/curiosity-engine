@@ -8,6 +8,7 @@ import { AtlasEngine } from "./core/engine.ts";
 import { CanvasRenderer } from "./renderer/canvas.ts";
 import { AtlasMinimap } from "./renderer/minimap.ts";
 import { resolveTheme } from "./renderer/theme.ts";
+import { isUsableViewport, readHostViewport } from "./renderer/host.ts";
 import { CuriosityDataSource, type CEData } from "./datasources/curiosity.ts";
 import { coreRadius, isFullGraphScene, populatedShellBands } from "./core/layout/hybrid.ts";
 import { viewScaleToFit } from "./core/scene/shells.ts";
@@ -128,7 +129,7 @@ export function mount(container: HTMLElement, opts: MountOptions): MountHandle {
   let hoverBands = 1;
   const hoverShell = new Map<string, number>();
   const camera: Camera = { x: 0, y: 0, scale: 1 };
-  let viewport = { width: container.clientWidth || 800, height: container.clientHeight || 600 };
+  let viewport = readHostViewport(container);
   const layoutKind = opts.config?.layout ?? "focus";
   const isHybrid = layoutKind === "hybrid" || layoutKind === "adaptive-hybrid";
   const boundaryShape = opts.config?.boundaryShape;
@@ -189,6 +190,8 @@ export function mount(container: HTMLElement, opts: MountOptions): MountHandle {
   const draw = (progress: number) => {
     const snap = engine.snapshot();
     if (!snap.scene || !snap.layout) return;
+    viewport = readHostViewport(container, viewport);
+    if (!isUsableViewport(viewport)) return;
     const full = isFullGraphScene(snap.scene);
     const bands = Math.max(1, populatedShellBands(snap.scene));
     traversal.setCoreBands(bands);
@@ -637,9 +640,11 @@ export function mount(container: HTMLElement, opts: MountOptions): MountHandle {
   canvas.addEventListener("dblclick", onDbl);
   canvas.addEventListener("wheel", onWheel, { passive: false });
 
-  const ro = new ResizeObserver(() => {
-    viewport = { width: container.clientWidth, height: container.clientHeight };
-    if (!userZoomed && corpusSize > 0 && viewport.width > 0 && viewport.height > 0) {
+  const syncViewport = () => {
+    const next = readHostViewport(container, viewport);
+    if (container.clientWidth <= 0 || container.clientHeight <= 0) return;
+    viewport = next;
+    if (!userZoomed && corpusSize > 0) {
       const fitted = viewScaleToFit(corpusSize, viewport, opts.config?.maxVisibleNodes);
       if (fitted > 0) camera.scale = fitted;
     }
@@ -649,8 +654,12 @@ export function mount(container: HTMLElement, opts: MountOptions): MountHandle {
     // undid start()'s viewScaleToFit and snapped back to type clusters.
     engine.setViewScale(camera.scale);
     draw(1);
+  };
+  const ro = new ResizeObserver(() => {
+    syncViewport();
   });
   ro.observe(container);
+  window.addEventListener("resize", syncViewport);
 
   engine.resize(viewport.width, viewport.height);
   engine.start(opts.initialFocus);
@@ -750,6 +759,7 @@ export function mount(container: HTMLElement, opts: MountOptions): MountHandle {
       tooltip.destroy();
       minimap.destroy();
       ro.disconnect();
+      window.removeEventListener("resize", syncViewport);
       off();
       renderer.destroy();
       engine.destroy();
