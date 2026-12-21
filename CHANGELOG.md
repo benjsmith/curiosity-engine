@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-21 — v1.11.2 — Atlas canvas on large wikis
+
+**Migration:** none. **Breaking:** none. Scores, graph files, and every JSON output are unchanged.
+
+### Fixed
+
+- **The Atlas canvas is no longer blank on a large wiki** — the Atlas showed an empty canvas on a large wiki (reproduced on a 385-node wiki). When an embedded host collapsed, the main canvas buffer went to 0×0. The main canvas now keeps its buffer when the host collapses, oversized backing stores are clamped, and a large overview is painted in short batches. The rebuilt `knowledge-atlas.js` bundle is in the viewer's vendor directory.
+- Two Atlas navigation end-to-end checks that already failed on v1.11.1 are corrected: the keyboard test now focuses the canvas element so Arrow and Enter have an anchor, and the 4k zoom-out test expects the edges a resident full wiki keeps.
+
 ## 2026-12-14 — v1.11.1 — Lint scoring on large wikis
 
 **Migration:** none. **Breaking:** none. Scores, the score cache, and every JSON output are unchanged.
