@@ -692,7 +692,74 @@ def new_page_verdict(text: str, page: Path = None) -> tuple:
         return False, f"too few wikilinks ({m['wikilinks']}; need >={floors['wikilinks']})"
     if words < floors["words"]:
         return False, f"too short ({words} words; need >={floors['words']})"
+    if page is not None and "figures" in Path(page).parts:
+        ok, why = _figure_embed_ok(text)
+        if not ok:
+            return False, why
     return True, f"citations={m['citations']}, wikilinks={m['wikilinks']}, words={words}"
+
+
+def _figure_embed_ok(text: str) -> tuple:
+    """Figure pages with an asset must embed that image in the body."""
+    fm = {}
+    try:
+        fm, _ = read_frontmatter(text)
+    except Exception:
+        fm = {}
+    origin = str(fm.get("origin") or "").strip().lower()
+    if origin in ("caption-text", "caption_text"):
+        return True, ""
+    asset = fm.get("asset")
+    asset = asset.strip() if isinstance(asset, str) else ""
+    if not asset:
+        return True, ""
+    name = asset.replace("\\", "/").rsplit("/", 1)[-1]
+    body = text or ""
+    needles = (
+        f"![[{name}]]",
+        f"![[figures/_assets/{name}]]",
+        f"_assets/{name}",
+        f"]({name})",
+    )
+    if any(n in body for n in needles):
+        return True, ""
+    return False, f"figure page does not embed {name}"
+
+
+def _page_title(text: str) -> str:
+    try:
+        fm, _ = read_frontmatter(text)
+    except Exception:
+        return ""
+    title = fm.get("title") if isinstance(fm, dict) else ""
+    return str(title or "").strip().strip("\"'").lower()
+
+
+def find_duplicate_page(page: Path, text: str) -> str | None:
+    """Existing evidence/entity page with the same name or title."""
+    parts = set(Path(page).parts)
+    if "evidence" not in parts and "entities" not in parts:
+        return None
+    folder = Path(page).parent
+    if not folder.is_dir():
+        return None
+    want_title = _page_title(text)
+    want_stem = Path(page).stem
+    target = Path(page).resolve()
+    for other in sorted(folder.glob("*.md")):
+        # A retry rewrites the same path. Only a different file with
+        # the same stem or title is a duplicate.
+        if other.resolve() == target:
+            continue
+        if other.stem == want_stem:
+            return str(other)
+        try:
+            other_text = other.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if want_title and _page_title(other_text) == want_title:
+            return str(other)
+    return None
 
 
 def main():
@@ -765,6 +832,12 @@ def main():
                            + ", ".join(s["citation"] for s in shape_suspects))
                 result.update({"accept": False, "reason": reason,
                                 "shape_suspects": shape_suspects})
+        if accept:
+            dup = find_duplicate_page(page, new_text)
+            if dup:
+                accept = False
+                reason = f"duplicate page already exists: {dup}"
+                result.update({"accept": False, "reason": reason, "duplicate": dup})
         if accept and write:
             page.parent.mkdir(parents=True, exist_ok=True)
             page.write_text(new_text)
