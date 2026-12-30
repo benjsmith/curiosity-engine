@@ -430,7 +430,11 @@ window.Graph = (function () {
     zoomTransform = d3.zoomIdentity;
 
     nodes = data.nodes.map(n => Object.assign({}, n));
-    edges = data.edges.map(e => Object.assign({}, e));
+    nodes.forEach(n => {
+      if (!Number.isFinite(n.x)) n.x = 0;
+      if (!Number.isFinite(n.y)) n.y = 0;
+    });
+    edges = (data.edges || []).map(e => Object.assign({}, e));
     nodes.forEach(n => nodeById.set(n.id, n));
 
     edges.forEach(e => {
@@ -607,7 +611,7 @@ window.Graph = (function () {
       if (_labelsHidden && textLayer) {
         textLayer.attr('display', null);
         _labelsHidden = false;
-        if (textSel) textSel.attr('transform', d => `translate(${d.x},${d.y})`);
+        if (textSel) textSel.attr('transform', translateOf);
       }
       scheduleAutoRecompute();
     });
@@ -669,7 +673,7 @@ window.Graph = (function () {
           if (_labelsHidden && textLayer) {
             textLayer.attr('display', null);
             _labelsHidden = false;
-            textSel.attr('transform', d => `translate(${d.x},${d.y})`);
+            textSel.attr('transform', translateOf);
           }
           scheduleAutoRecompute();
         }, ZOOM_SETTLE_MS);
@@ -842,13 +846,21 @@ window.Graph = (function () {
    *   - the zoom handler
    *   - scheduleAutoRecompute() on resize and on simulation 'end'
    */
+  function finite(n) {
+    return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+  }
+
+  function translateOf(d) {
+    return `translate(${finite(d && d.x)},${finite(d && d.y)})`;
+  }
+
   function tick() {
     edgeSel
-      .attr('x1', d => d.source.x)
-      .attr('y1', d => d.source.y)
-      .attr('x2', d => d.target.x)
-      .attr('y2', d => d.target.y);
-    nodeSel.attr('transform', d => `translate(${d.x},${d.y})`);
+      .attr('x1', d => finite(d.source && d.source.x))
+      .attr('y1', d => finite(d.source && d.source.y))
+      .attr('x2', d => finite(d.target && d.target.x))
+      .attr('y2', d => finite(d.target && d.target.y));
+    nodeSel.attr('transform', translateOf);
     scheduleMinimap(true);
     if (_isZooming) return;
     const alpha = simulation ? simulation.alpha() : 0;
@@ -862,12 +874,15 @@ window.Graph = (function () {
       _labelsHidden = true;
       return;
     }
-    textSel.attr('transform', d => `translate(${d.x},${d.y})`);
+    textSel.attr('transform', translateOf);
   }
 
   function resize() {
     if (!svg) return;
     const r = svg.node().getBoundingClientRect();
+    // A hidden or unlaid pane reports 0×0. Writing that viewBox leaves
+    // the classic graph blank until a later layout pass.
+    if (!(r.width >= 2 && r.height >= 2)) return;
     svg.attr('viewBox', [-r.width / 2, -r.height / 2, r.width, r.height]);
     if (zoomSurface) {
       zoomSurface
