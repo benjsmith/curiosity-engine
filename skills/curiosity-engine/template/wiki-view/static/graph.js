@@ -1249,5 +1249,7 @@ window.Graph = (function () {
     splitEnter,
     splitExit,
     isSplitActive: () => splitActive,
+    translateOf,
+    resize,
   };
 })();

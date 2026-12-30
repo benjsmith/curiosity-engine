@@ -745,10 +745,11 @@ def find_duplicate_page(page: Path, text: str) -> str | None:
         return None
     want_title = _page_title(text)
     want_stem = Path(page).stem
+    target = Path(page).resolve()
     for other in sorted(folder.glob("*.md")):
-        if other.resolve() == Path(page).resolve():
-            if other.exists():
-                return str(other)
+        # A retry rewrites the same path. Only a different file with
+        # the same stem or title is a duplicate.
+        if other.resolve() == target:
             continue
         if other.stem == want_stem:
             return str(other)
@@ -758,8 +759,6 @@ def find_duplicate_page(page: Path, text: str) -> str | None:
             continue
         if want_title and _page_title(other_text) == want_title:
             return str(other)
-    if Path(page).exists():
-        return str(page)
     return None
 
 

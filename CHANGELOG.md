@@ -8,7 +8,7 @@
 
 - **Classic Graph stays blank when the pane has no size, and node transforms stay finite.** `graph.js` no longer writes `viewBox` `0×0` while the SVG is unlaid, and tick/label transforms use finite coordinates so the browser does not reject `translate(NaN, NaN)`.
 - **Figure pages must embed the produced image.** `score_diff.py --new-page` refuses a `figures/` page that names an asset and only describes it in prose. Caption-only figures are unchanged.
-- **Evidence and entity pages are deduped at write time.** A `--new-page` write is refused when that folder already has a page with the same stem or title.
+- **Evidence and entity pages are deduped at write time.** A `--new-page` write is refused when a different file in that folder already has the same stem or title. Rewriting the same path is allowed, so a curator retry can land.
 
 ## 2026-12-21 — v1.11.2 — Atlas canvas on large wikis
 

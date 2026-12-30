@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +17,7 @@ GRAPH = (
     Path(__file__).resolve().parents[1]
     / "skills" / "curiosity-engine" / "template" / "wiki-view" / "static" / "graph.js"
 )
+HARNESS = Path(__file__).resolve().parent / "graph_runtime_harness.js"
 sys.path.insert(0, str(SCRIPTS))
 
 import score_diff  # noqa: E402
@@ -57,11 +60,20 @@ the evidence floor without adding a second citation or a second wikilink.
 
 class GraphJsGuards(unittest.TestCase):
     def test_classic_graph_skips_zero_viewbox_and_nan_transforms(self):
-        src = GRAPH.read_text(encoding="utf-8")
-        self.assertIn("r.width >= 2 && r.height >= 2", src)
-        self.assertIn("Number.isFinite", src)
-        self.assertNotIn("translate(${d.x},${d.y})", src)
-        self.assertIn("function translateOf", src)
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required for the graph.js runtime harness")
+        proc = subprocess.run(
+            [node, str(HARNESS)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertTrue(payload["ok"])
+        self.assertNotIn(payload["zeroBox"], ("0,0,0,0", "-0,-0,0,0"))
+        self.assertEqual(payload["transform"], "translate(0,0)")
+        self.assertTrue(GRAPH.is_file())
 
 
 class ScoreDiffWrites(unittest.TestCase):
@@ -103,6 +115,19 @@ class ScoreDiffWrites(unittest.TestCase):
             self.assertFalse(dup["accept"])
             self.assertIn("duplicate", dup["reason"])
             self.assertFalse(again.exists())
+
+    def test_new_page_can_rewrite_the_same_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            page = Path(td) / "wiki" / "evidence" / "trial-outcome.md"
+            first = self._run(page, EVIDENCE)
+            self.assertTrue(first["accept"], first)
+            rewritten = EVIDENCE.replace(
+                "The treated arm improved",
+                "The treated arm improved again",
+            )
+            second = self._run(page, rewritten)
+            self.assertTrue(second["accept"], second)
+            self.assertIn("improved again", page.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
